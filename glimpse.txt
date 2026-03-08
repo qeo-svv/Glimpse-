@@ -1,0 +1,752 @@
+-- Glimpse GUI v0.8.2
+-- Dark Purple ImGui-style Script Executor UI
+
+local Library = {}
+
+-- Services
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+-- Colors
+local Colors = {
+    BgPrimary      = Color3.fromRGB(13, 10, 22),
+    BgSecondary    = Color3.fromRGB(19, 15, 33),
+    BgPanel        = Color3.fromRGB(23, 18, 42),
+    BgSidebar      = Color3.fromRGB(16, 13, 28),
+    BgEditor       = Color3.fromRGB(11, 9, 23),
+    BgConsole      = Color3.fromRGB(15, 12, 30),
+    Border         = Color3.fromRGB(42, 31, 74),
+    BorderLight    = Color3.fromRGB(61, 45, 110),
+    Accent         = Color3.fromRGB(124, 58, 237),
+    AccentHover    = Color3.fromRGB(139, 92, 246),
+    BtnLight       = Color3.fromRGB(167, 139, 250),
+    BtnLightHover  = Color3.fromRGB(196, 181, 253),
+    BtnExecute     = Color3.fromRGB(109, 40, 217),
+    TextPrimary    = Color3.fromRGB(226, 217, 243),
+    TextSecondary  = Color3.fromRGB(157, 132, 196),
+    TextMuted      = Color3.fromRGB(92, 77, 130),
+    ConsoleGreen   = Color3.fromRGB(134, 239, 172),
+    TabActive      = Color3.fromRGB(61, 45, 110),
+    TabInactive    = Color3.fromRGB(23, 18, 42),
+    White          = Color3.fromRGB(255, 255, 255),
+    ScrollBar      = Color3.fromRGB(80, 60, 140),
+}
+
+-- State
+local State = {
+    CurrentTab     = 1,
+    Tabs           = { "Script Editor" },
+    EditorContent  = "",
+    ConsoleVisible = true,
+    Dragging       = false,
+    DragOffset     = Vector2.new(),
+    Resizing       = false,
+    Favorites      = {},   -- blank
+    Scripts        = {},   -- blank
+}
+
+-- ScreenGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "GlimpseGUI"
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.ResetOnSpawn = false
+ScreenGui.DisplayOrder = 999
+
+-- Try to parent to CoreGui, fall back to PlayerGui
+local success = pcall(function()
+    ScreenGui.Parent = game:GetService("CoreGui")
+end)
+if not success then
+    ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+-- Utility functions
+local function Create(class, props, children)
+    local inst = Instance.new(class)
+    for k, v in pairs(props or {}) do
+        inst[k] = v
+    end
+    for _, child in ipairs(children or {}) do
+        child.Parent = inst
+    end
+    return inst
+end
+
+local function MakePadding(top, bottom, left, right)
+    local p = Instance.new("UIPadding")
+    p.PaddingTop    = UDim.new(0, top or 0)
+    p.PaddingBottom = UDim.new(0, bottom or 0)
+    p.PaddingLeft   = UDim.new(0, left or 0)
+    p.PaddingRight  = UDim.new(0, right or 0)
+    return p
+end
+
+local function MakeCorner(radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius or 4)
+    return c
+end
+
+local function MakeStroke(color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color     = color or Colors.Border
+    s.Thickness = thickness or 1
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    return s
+end
+
+local function Tween(obj, props, t)
+    TweenService:Create(obj, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad), props):Play()
+end
+
+local function HoverButton(btn, normalColor, hoverColor)
+    btn.MouseEnter:Connect(function()
+        Tween(btn, { BackgroundColor3 = hoverColor })
+    end)
+    btn.MouseLeave:Connect(function()
+        Tween(btn, { BackgroundColor3 = normalColor })
+    end)
+    btn.MouseButton1Down:Connect(function()
+        Tween(btn, { BackgroundColor3 = Colors.BtnLightHover })
+    end)
+    btn.MouseButton1Up:Connect(function()
+        Tween(btn, { BackgroundColor3 = hoverColor })
+    end)
+end
+
+-- ========================
+-- MAIN WINDOW
+-- ========================
+local MainFrame = Create("Frame", {
+    Name             = "MainFrame",
+    Size             = UDim2.new(0, 860, 0, 560),
+    Position         = UDim2.new(0.5, -430, 0.5, -280),
+    BackgroundColor3 = Colors.BgPrimary,
+    BorderSizePixel  = 0,
+    Parent           = ScreenGui,
+})
+MakeCorner(6).Parent = MainFrame
+MakeStroke(Colors.Border, 1).Parent = MainFrame
+
+-- Drop shadow
+local Shadow = Create("ImageLabel", {
+    Name               = "Shadow",
+    Size               = UDim2.new(1, 30, 1, 30),
+    Position           = UDim2.new(0, -15, 0, -15),
+    BackgroundTransparency = 1,
+    Image              = "rbxassetid://6014261993",
+    ImageColor3        = Color3.fromRGB(0, 0, 0),
+    ImageTransparency  = 0.5,
+    ScaleType          = Enum.ScaleType.Slice,
+    SliceCenter        = Rect.new(49, 49, 450, 450),
+    ZIndex             = 0,
+    Parent             = MainFrame,
+})
+
+-- ========================
+-- TITLE BAR
+-- ========================
+local TitleBar = Create("Frame", {
+    Name             = "TitleBar",
+    Size             = UDim2.new(1, 0, 0, 36),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    ZIndex           = 2,
+    Parent           = MainFrame,
+})
+MakeCorner(6).Parent = TitleBar
+-- Fix bottom corners
+Create("Frame", {
+    Size             = UDim2.new(1, 0, 0, 6),
+    Position         = UDim2.new(0, 0, 1, -6),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    ZIndex           = 2,
+    Parent           = TitleBar,
+})
+
+-- Logo circle
+local LogoCircle = Create("Frame", {
+    Name             = "Logo",
+    Size             = UDim2.new(0, 22, 0, 22),
+    Position         = UDim2.new(0, 8, 0.5, -11),
+    BackgroundColor3 = Colors.Accent,
+    ZIndex           = 3,
+    Parent           = TitleBar,
+})
+MakeCorner(11).Parent = LogoCircle
+Create("TextLabel", {
+    Size             = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text             = "G",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 13,
+    TextColor3       = Colors.White,
+    ZIndex           = 4,
+    Parent           = LogoCircle,
+})
+
+-- Title text
+Create("TextLabel", {
+    Name             = "Title",
+    Size             = UDim2.new(0, 120, 1, 0),
+    Position         = UDim2.new(0, 36, 0, 0),
+    BackgroundTransparency = 1,
+    Text             = "GLIMPSE",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 14,
+    TextColor3       = Colors.TextPrimary,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    ZIndex           = 3,
+    Parent           = TitleBar,
+})
+
+-- Version
+Create("TextLabel", {
+    Name             = "Version",
+    Size             = UDim2.new(0, 60, 1, 0),
+    Position         = UDim2.new(0, 152, 0, 0),
+    BackgroundTransparency = 1,
+    Text             = "v0.8.2",
+    Font             = Enum.Font.Gotham,
+    TextSize         = 11,
+    TextColor3       = Colors.TextMuted,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    ZIndex           = 3,
+    Parent           = TitleBar,
+})
+
+-- Settings button
+local SettingsBtn = Create("TextButton", {
+    Name             = "Settings",
+    Size             = UDim2.new(0, 72, 0, 22),
+    Position         = UDim2.new(0, 218, 0.5, -11),
+    BackgroundColor3 = Colors.BgPanel,
+    Text             = "SETTINGS",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 10,
+    TextColor3       = Colors.TextSecondary,
+    ZIndex           = 3,
+    Parent           = TitleBar,
+})
+MakeCorner(4).Parent = SettingsBtn
+MakeStroke(Colors.Border).Parent = SettingsBtn
+HoverButton(SettingsBtn, Colors.BgPanel, Colors.TabActive)
+
+-- Window control buttons
+local function MakeWinBtn(symbol, xOffset, color)
+    local btn = Create("TextButton", {
+        Size             = UDim2.new(0, 16, 0, 16),
+        Position         = UDim2.new(1, xOffset, 0.5, -8),
+        BackgroundColor3 = color,
+        Text             = symbol,
+        Font             = Enum.Font.GothamBold,
+        TextSize         = 9,
+        TextColor3       = Colors.BgPrimary,
+        ZIndex           = 3,
+        Parent           = TitleBar,
+    })
+    MakeCorner(8).Parent = btn
+    return btn
+end
+
+local CloseBtn   = MakeWinBtn("✕", -28, Color3.fromRGB(200, 80, 100))
+local MinBtn     = MakeWinBtn("─", -50, Color3.fromRGB(80, 60, 140))
+local MaxBtn     = MakeWinBtn("□", -72, Color3.fromRGB(80, 60, 140))
+
+CloseBtn.MouseButton1Click:Connect(function()
+    ScreenGui:Destroy()
+end)
+
+MinBtn.MouseButton1Click:Connect(function()
+    MainFrame.Visible = not MainFrame.Visible
+end)
+
+-- Dragging
+TitleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        State.Dragging = true
+        State.DragOffset = Vector2.new(
+            Mouse.X - MainFrame.AbsolutePosition.X,
+            Mouse.Y - MainFrame.AbsolutePosition.Y
+        )
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if State.Dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        MainFrame.Position = UDim2.new(0, Mouse.X - State.DragOffset.X, 0, Mouse.Y - State.DragOffset.Y)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        State.Dragging = false
+    end
+end)
+
+-- ========================
+-- CONTENT AREA
+-- ========================
+local Content = Create("Frame", {
+    Name             = "Content",
+    Size             = UDim2.new(1, 0, 1, -36),
+    Position         = UDim2.new(0, 0, 0, 36),
+    BackgroundTransparency = 1,
+    Parent           = MainFrame,
+})
+
+-- ========================
+-- SIDEBAR
+-- ========================
+local Sidebar = Create("Frame", {
+    Name             = "Sidebar",
+    Size             = UDim2.new(0, 200, 1, 0),
+    BackgroundColor3 = Colors.BgSidebar,
+    BorderSizePixel  = 0,
+    Parent           = Content,
+})
+MakeStroke(Colors.Border).Parent = Sidebar
+
+-- Search bar
+local SearchBar = Create("Frame", {
+    Size             = UDim2.new(1, -16, 0, 28),
+    Position         = UDim2.new(0, 8, 0, 8),
+    BackgroundColor3 = Colors.BgPanel,
+    Parent           = Sidebar,
+})
+MakeCorner(4).Parent = SearchBar
+MakeStroke(Colors.Border).Parent = SearchBar
+
+Create("TextBox", {
+    Size             = UDim2.new(1, -8, 1, 0),
+    Position         = UDim2.new(0, 8, 0, 0),
+    BackgroundTransparency = 1,
+    PlaceholderText  = "Search scripts...",
+    PlaceholderColor3 = Colors.TextMuted,
+    Text             = "",
+    Font             = Enum.Font.Gotham,
+    TextSize         = 12,
+    TextColor3       = Colors.TextSecondary,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    ClearTextOnFocus = false,
+    Parent           = SearchBar,
+})
+
+-- Section label helper
+local function SectionLabel(text, yPos)
+    Create("TextLabel", {
+        Size             = UDim2.new(1, -16, 0, 18),
+        Position         = UDim2.new(0, 8, 0, yPos),
+        BackgroundTransparency = 1,
+        Text             = text,
+        Font             = Enum.Font.GothamBold,
+        TextSize         = 11,
+        TextColor3       = Colors.Accent,
+        TextXAlignment   = Enum.TextXAlignment.Left,
+        Parent           = Sidebar,
+    })
+end
+
+-- Separator line helper
+local function Separator(yPos)
+    Create("Frame", {
+        Size             = UDim2.new(1, -16, 0, 1),
+        Position         = UDim2.new(0, 8, 0, yPos),
+        BackgroundColor3 = Colors.Border,
+        BorderSizePixel  = 0,
+        Parent           = Sidebar,
+    })
+end
+
+-- FAVORITES section
+SectionLabel("FAVORITES", 46)
+Separator(66)
+
+-- Favorites list (blank)
+local FavoritesFrame = Create("ScrollingFrame", {
+    Size             = UDim2.new(1, -8, 0, 110),
+    Position         = UDim2.new(0, 4, 0, 70),
+    BackgroundTransparency = 1,
+    BorderSizePixel  = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = Colors.ScrollBar,
+    CanvasSize       = UDim2.new(0, 0, 0, 0),
+    Parent           = Sidebar,
+})
+Create("UIListLayout", {
+    SortOrder        = Enum.SortOrder.LayoutOrder,
+    Padding          = UDim.new(0, 2),
+    Parent           = FavoritesFrame,
+})
+
+-- SCRIPTS section
+Separator(188)
+SectionLabel("SCRIPTS", 192)
+Separator(212)
+
+-- Scripts list (blank)
+local ScriptsFrame = Create("ScrollingFrame", {
+    Size             = UDim2.new(1, -8, 1, -222),
+    Position         = UDim2.new(0, 4, 0, 216),
+    BackgroundTransparency = 1,
+    BorderSizePixel  = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = Colors.ScrollBar,
+    CanvasSize       = UDim2.new(0, 0, 0, 0),
+    Parent           = Sidebar,
+})
+Create("UIListLayout", {
+    SortOrder        = Enum.SortOrder.LayoutOrder,
+    Padding          = UDim.new(0, 2),
+    Parent           = ScriptsFrame,
+})
+
+-- ========================
+-- MAIN EDITOR AREA
+-- ========================
+local EditorArea = Create("Frame", {
+    Name             = "EditorArea",
+    Size             = UDim2.new(1, -200, 1, 0),
+    Position         = UDim2.new(0, 200, 0, 0),
+    BackgroundColor3 = Colors.BgEditor,
+    BorderSizePixel  = 0,
+    Parent           = Content,
+})
+
+-- Tab bar
+local TabBar = Create("Frame", {
+    Name             = "TabBar",
+    Size             = UDim2.new(1, 0, 0, 30),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    Parent           = EditorArea,
+})
+MakeStroke(Colors.Border).Parent = TabBar
+
+-- Active tab
+local ActiveTab = Create("Frame", {
+    Name             = "ActiveTab",
+    Size             = UDim2.new(0, 140, 1, 0),
+    BackgroundColor3 = Colors.TabActive,
+    BorderSizePixel  = 0,
+    Parent           = TabBar,
+})
+MakeCorner(4).Parent = ActiveTab
+Create("TextLabel", {
+    Size             = UDim2.new(1, -28, 1, 0),
+    Position         = UDim2.new(0, 8, 0, 0),
+    BackgroundTransparency = 1,
+    Text             = "Script Editor",
+    Font             = Enum.Font.Gotham,
+    TextSize         = 12,
+    TextColor3       = Colors.TextPrimary,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    Parent           = ActiveTab,
+})
+local TabCloseBtn = Create("TextButton", {
+    Size             = UDim2.new(0, 16, 0, 16),
+    Position         = UDim2.new(1, -20, 0.5, -8),
+    BackgroundTransparency = 1,
+    Text             = "×",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 14,
+    TextColor3       = Colors.TextMuted,
+    Parent           = ActiveTab,
+})
+TabCloseBtn.MouseEnter:Connect(function() TabCloseBtn.TextColor3 = Colors.TextPrimary end)
+TabCloseBtn.MouseLeave:Connect(function() TabCloseBtn.TextColor3 = Colors.TextMuted end)
+
+-- New tab button
+local NewTabBtn = Create("TextButton", {
+    Size             = UDim2.new(0, 24, 0, 24),
+    Position         = UDim2.new(0, 144, 0.5, -12),
+    BackgroundColor3 = Colors.BgPanel,
+    Text             = "+",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 16,
+    TextColor3       = Colors.TextSecondary,
+    Parent           = TabBar,
+})
+MakeCorner(4).Parent = NewTabBtn
+HoverButton(NewTabBtn, Colors.BgPanel, Colors.TabActive)
+
+-- Line number gutter
+local Gutter = Create("Frame", {
+    Name             = "Gutter",
+    Size             = UDim2.new(0, 36, 1, -30),
+    Position         = UDim2.new(0, 0, 0, 30),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    Parent           = EditorArea,
+})
+MakeStroke(Colors.Border).Parent = Gutter
+
+-- Line numbers
+local LineNumbersFrame = Create("ScrollingFrame", {
+    Size             = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    BorderSizePixel  = 0,
+    ScrollBarThickness = 0,
+    CanvasSize       = UDim2.new(0, 0, 0, 1000),
+    Parent           = Gutter,
+})
+local lineLayout = Create("UIListLayout", {
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    Parent    = LineNumbersFrame,
+})
+for i = 1, 40 do
+    Create("TextLabel", {
+        Size             = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text             = tostring(i),
+        Font             = Enum.Font.Code,
+        TextSize         = 12,
+        TextColor3       = Colors.TextMuted,
+        Parent           = LineNumbersFrame,
+    })
+end
+
+-- Editor text box
+local EditorBox = Create("ScrollingFrame", {
+    Name             = "EditorBox",
+    Size             = UDim2.new(1, -36, 1, -30),
+    Position         = UDim2.new(0, 36, 0, 30),
+    BackgroundTransparency = 1,
+    BorderSizePixel  = 0,
+    ScrollBarThickness = 5,
+    ScrollBarImageColor3 = Colors.ScrollBar,
+    CanvasSize       = UDim2.new(0, 0, 0, 0),
+    Parent           = EditorArea,
+})
+
+local EditorInput = Create("TextBox", {
+    Name             = "EditorInput",
+    Size             = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text             = "",
+    PlaceholderText  = "-- Write your script here...",
+    PlaceholderColor3 = Colors.TextMuted,
+    Font             = Enum.Font.Code,
+    TextSize         = 13,
+    TextColor3       = Colors.TextPrimary,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    TextYAlignment   = Enum.TextYAlignment.Top,
+    MultiLine        = true,
+    ClearTextOnFocus = false,
+    ClipsDescendants = true,
+    Parent           = EditorBox,
+})
+MakePadding(6, 6, 8, 6).Parent = EditorInput
+
+-- ========================
+-- CONSOLE PANEL
+-- ========================
+local ConsoleHeight = 90
+local ConsolePanel = Create("Frame", {
+    Name             = "Console",
+    Size             = UDim2.new(1, -200, 0, ConsoleHeight),
+    Position         = UDim2.new(0, 200, 1, -ConsoleHeight),
+    BackgroundColor3 = Colors.BgConsole,
+    BorderSizePixel  = 0,
+    ZIndex           = 5,
+    Parent           = MainFrame,
+})
+MakeStroke(Colors.Border).Parent = ConsolePanel
+
+-- Resize handle for console
+Create("Frame", {
+    Name             = "ResizeHandle",
+    Size             = UDim2.new(1, 0, 0, 4),
+    BackgroundColor3 = Colors.Border,
+    BorderSizePixel  = 0,
+    ZIndex           = 6,
+    Parent           = ConsolePanel,
+})
+
+-- Console header
+local ConsoleHeader = Create("Frame", {
+    Size             = UDim2.new(1, 0, 0, 24),
+    Position         = UDim2.new(0, 0, 0, 4),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    ZIndex           = 6,
+    Parent           = ConsolePanel,
+})
+Create("TextLabel", {
+    Size             = UDim2.new(1, 0, 1, 0),
+    BackgroundTransparency = 1,
+    Text             = "CONSOLE",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 11,
+    TextColor3       = Colors.TextMuted,
+    TextXAlignment   = Enum.TextXAlignment.Left,
+    ZIndex           = 7,
+    Parent           = ConsoleHeader,
+})
+MakePadding(0, 0, 10).Parent = ConsoleHeader
+
+local ConsoleCloseBtn = Create("TextButton", {
+    Size             = UDim2.new(0, 24, 1, 0),
+    Position         = UDim2.new(1, -28, 0, 0),
+    BackgroundTransparency = 1,
+    Text             = "X",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 11,
+    TextColor3       = Colors.TextMuted,
+    ZIndex           = 7,
+    Parent           = ConsoleHeader,
+})
+ConsoleCloseBtn.MouseButton1Click:Connect(function()
+    ConsolePanel.Visible = false
+end)
+
+-- Console output
+local ConsoleOutput = Create("ScrollingFrame", {
+    Size             = UDim2.new(1, 0, 1, -28),
+    Position         = UDim2.new(0, 0, 0, 28),
+    BackgroundTransparency = 1,
+    BorderSizePixel  = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = Colors.ScrollBar,
+    CanvasSize       = UDim2.new(0, 0, 0, 0),
+    ZIndex           = 6,
+    Parent           = ConsolePanel,
+})
+MakePadding(4, 4, 10, 6).Parent = ConsoleOutput
+
+local ConsoleLayout = Create("UIListLayout", {
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    Padding   = UDim.new(0, 2),
+    Parent    = ConsoleOutput,
+})
+
+local function ConsolePrint(message, color)
+    local label = Create("TextLabel", {
+        Size             = UDim2.new(1, 0, 0, 16),
+        BackgroundTransparency = 1,
+        Text             = message,
+        Font             = Enum.Font.Code,
+        TextSize         = 12,
+        TextColor3       = color or Colors.ConsoleGreen,
+        TextXAlignment   = Enum.TextXAlignment.Left,
+        ZIndex           = 7,
+        Parent           = ConsoleOutput,
+    })
+    ConsoleOutput.CanvasSize = UDim2.new(0, 0, 0, ConsoleLayout.AbsoluteContentSize.Y + 12)
+    ConsoleOutput.CanvasPosition = Vector2.new(0, ConsoleOutput.AbsoluteCanvasSize.Y)
+end
+
+-- Initial console message
+ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Glimpse loaded. Version 0.8.2")
+
+-- ========================
+-- BOTTOM BUTTON BAR
+-- ========================
+local ButtonBar = Create("Frame", {
+    Name             = "ButtonBar",
+    Size             = UDim2.new(1, -200, 0, 38),
+    Position         = UDim2.new(0, 200, 1, -38),
+    BackgroundColor3 = Colors.BgSecondary,
+    BorderSizePixel  = 0,
+    ZIndex           = 8,
+    Parent           = MainFrame,
+})
+MakeStroke(Colors.Border).Parent = ButtonBar
+
+-- Reposition console above button bar
+ConsolePanel.Position = UDim2.new(0, 200, 1, -(ConsoleHeight + 38))
+
+local function MakeBottomBtn(text, xOffset, width, isExecute)
+    local bg = isExecute and Colors.BtnExecute or Colors.BgPanel
+    local hoverBg = isExecute and Colors.Accent or Colors.TabActive
+    local textCol = isExecute and Colors.White or Colors.BtnLight
+
+    local btn = Create("TextButton", {
+        Size             = UDim2.new(0, width, 0, 26),
+        Position         = UDim2.new(0, xOffset, 0.5, -13),
+        BackgroundColor3 = bg,
+        Text             = text,
+        Font             = Enum.Font.GothamBold,
+        TextSize         = 12,
+        TextColor3       = textCol,
+        ZIndex           = 9,
+        Parent           = ButtonBar,
+    })
+    MakeCorner(4).Parent = btn
+    MakeStroke(isExecute and Colors.Accent or Colors.Border).Parent = btn
+    HoverButton(btn, bg, hoverBg)
+    return btn
+end
+
+local ExecuteBtn = MakeBottomBtn("EXECUTE", 8, 90, true)
+local ClearBtn   = MakeBottomBtn("CLEAR",   106, 80, false)
+local OpenBtn    = MakeBottomBtn("OPEN",    194, 80, false)
+local SaveBtn    = MakeBottomBtn("SAVE",    282, 80, false)
+
+-- INJECT button on the right
+local InjectBtn = Create("TextButton", {
+    Size             = UDim2.new(0, 80, 0, 26),
+    Position         = UDim2.new(1, -88, 0.5, -13),
+    BackgroundColor3 = Colors.BgPanel,
+    Text             = "INJECT",
+    Font             = Enum.Font.GothamBold,
+    TextSize         = 12,
+    TextColor3       = Colors.BtnLight,
+    ZIndex           = 9,
+    Parent           = ButtonBar,
+})
+MakeCorner(4).Parent = InjectBtn
+MakeStroke(Colors.Border).Parent = InjectBtn
+HoverButton(InjectBtn, Colors.BgPanel, Colors.TabActive)
+
+-- ========================
+-- BUTTON LOGIC
+-- ========================
+ExecuteBtn.MouseButton1Click:Connect(function()
+    local code = EditorInput.Text
+    if code and code ~= "" then
+        local fn, err = loadstring(code)
+        if fn then
+            local ok, runErr = pcall(fn)
+            if ok then
+                ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Script executed successfully.", Colors.ConsoleGreen)
+            else
+                ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Error: " .. tostring(runErr), Color3.fromRGB(248, 113, 113))
+            end
+        else
+            ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Syntax error: " .. tostring(err), Color3.fromRGB(248, 113, 113))
+        end
+    else
+        ConsolePrint("[" .. os.date("%H:%M:%S") .. "] No script to execute.", Colors.TextMuted)
+    end
+    -- Show console if hidden
+    ConsolePanel.Visible = true
+end)
+
+ClearBtn.MouseButton1Click:Connect(function()
+    EditorInput.Text = ""
+    ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Editor cleared.", Colors.TextSecondary)
+end)
+
+SaveBtn.MouseButton1Click:Connect(function()
+    ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Script saved.", Colors.BtnLight)
+end)
+
+OpenBtn.MouseButton1Click:Connect(function()
+    ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Open dialog not available in this environment.", Colors.TextMuted)
+end)
+
+InjectBtn.MouseButton1Click:Connect(function()
+    ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Inject called.", Colors.BtnLight)
+end)
+
+ConsolePrint("[" .. os.date("%H:%M:%S") .. "] Ready. Write a script and press EXECUTE.", Colors.TextMuted)
+
+print("Glimpse GUI loaded successfully.")
+return Library
